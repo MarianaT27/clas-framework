@@ -30,12 +30,31 @@
  *
  * The GBT pre-filter and score come from PhotonCutsService::gbt_scores, i.e. the SAME code the
  * production selection uses. A photon with no score (no calorimeter row) fails step 5.
+ *
+ * Photon energy correction, first step (CLAS note 2006-015, Sec. 2.1): the photons that pass all
+ * the enabled cuts are paired with the greedy exclusive pairing of rgd-pi0 v1.0.0
+ * (src/core/Pairing.cpp, OB pairing block of config/cuts.json): admissible if
+ * IM(gg) > 0.001 GeV, theta_gg > 17.561 exp(-0.756 p) + 1.0 deg (p = |p1 + p2|, GeV) and
+ * |IM(gg) - 0.1349768| < 0.2 GeV; each sweep takes the admissible pair closest to 0.1349768 GeV
+ * and consumes both photons. Of those pairs, the ones with E1 - E2 < 0.01 GeV (E1 > E2, the
+ * note's convention) fill /PhotonAnalysis/Pi0/mgg_vs_E1: IM(gg) vs E1, E1 from 0.2 to 2.5 GeV in
+ * 50 MeV bins, IM(gg) from 0 to 0.3 GeV in 1 MeV bins. E = |p| (massless), as in step 2.
+ *
+ * Every pair accepted by that pairing (no E1 - E2 cut) is also written to the RNTuple
+ * "photon_pairs" in the same output file (one row per pair; switch: enable_pair_ntuple):
+ * E1, E2 (GeV, E1 > E2), mgg (GeV), open_deg, sec1, sec2 (PCAL sector of photon 1 and 2),
+ * theta1, theta2, phi1, phi2 (deg), n_photons (photons passing all cuts in the event).
  */
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <limits>
 #include <map>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include <clas12/Constants.hpp>
 #include <clas12/ReadBank.hpp>
@@ -49,11 +68,13 @@
 #include <clas12/framework/core/Event.hpp>
 #include <clas12/framework/core/EventHelpers.hpp>
 #include <clas12/framework/core/HistogramAliases.hpp>
+#include <clas12/framework/core/NTupleStruct.hpp>
 #include <clas12/framework/core/Property.hpp>
 #include <clas12/framework/core/SectorHistograms.hpp>
 #include <clas12/framework/core/TypedEventStore.hpp>
 #include <clas12/framework/services/HistogramService.hpp>
 #include <clas12/framework/services/LoggingService.hpp>
+#include <clas12/framework/services/NTupleService.hpp>
 #include <clas12/services/PhotonCutsService.hpp>
 
 namespace algorithms {
@@ -82,6 +103,7 @@ struct PhotonAnalysisConfig {
     double beta_min = 0.9;                                                // PhotonSelectionConfig, strict
     double beta_max = 1.1;                                                // PhotonSelectionConfig, strict
     double min_e_gamma_angle = 8.0;  // deg, strict (Pi0AnalysisAlg::MIN_ELECTRON_PHOTON_ANGLE)
+    bool enable_pair_ntuple = true;  // RNTuple "photon_pairs": one row per accepted pair
 
     static constexpr auto config_fields() {
         using T = PhotonAnalysisConfig;
@@ -103,7 +125,51 @@ struct PhotonAnalysisConfig {
             framework::field("pcal_lw_min", &T::pcal_lw_min),
             framework::field("beta_min", &T::beta_min),
             framework::field("beta_max", &T::beta_max),
-            framework::field("min_e_gamma_angle", &T::min_e_gamma_angle));
+            framework::field("min_e_gamma_angle", &T::min_e_gamma_angle),
+            framework::field("enable_pair_ntuple", &T::enable_pair_ntuple));
+    }
+};
+
+/// One row of the "photon_pairs" RNTuple: a pair accepted by the rgd-pi0 pairing.
+struct PhotonPairNTupleData {
+    double E1 = 0.0;        ///< GeV, the more energetic photon (|p|)
+    double E2 = 0.0;        ///< GeV
+    double mgg = 0.0;       ///< GeV
+    double open_deg = 0.0;  ///< opening angle, deg
+    int sec1 = 0;           ///< PCAL sector of photon 1
+    int sec2 = 0;           ///< PCAL sector of photon 2
+    double theta1 = 0.0;    ///< deg
+    double theta2 = 0.0;    ///< deg
+    double phi1 = 0.0;      ///< deg
+    double phi2 = 0.0;      ///< deg
+    int n_photons = 0;      ///< photons passing all the cuts in the event
+    double epcal1 = 0.0;    ///< GeV, PCAL cluster energy of photon 1
+    double epcal2 = 0.0;    ///< GeV
+    double ein1 = 0.0;      ///< GeV, ECIN cluster energy of photon 1, 0 if no ECIN cluster
+    double ein2 = 0.0;      ///< GeV
+    double eout1 = 0.0;     ///< GeV, ECOUT cluster energy of photon 1, 0 if no ECOUT cluster
+    double eout2 = 0.0;     ///< GeV
+
+    static constexpr auto ntuple_fields() {
+        using T = PhotonPairNTupleData;
+        return std::make_tuple(
+            framework::field("E1", &T::E1),
+            framework::field("E2", &T::E2),
+            framework::field("mgg", &T::mgg),
+            framework::field("open_deg", &T::open_deg),
+            framework::field("sec1", &T::sec1),
+            framework::field("sec2", &T::sec2),
+            framework::field("theta1", &T::theta1),
+            framework::field("theta2", &T::theta2),
+            framework::field("phi1", &T::phi1),
+            framework::field("phi2", &T::phi2),
+            framework::field("n_photons", &T::n_photons),
+            framework::field("epcal1", &T::epcal1),
+            framework::field("epcal2", &T::epcal2),
+            framework::field("ein1", &T::ein1),
+            framework::field("ein2", &T::ein2),
+            framework::field("eout1", &T::eout1),
+            framework::field("eout2", &T::eout2));
     }
 };
 
@@ -119,9 +185,10 @@ class PhotonAnalysisAlg : public framework::Algorithm {
 
     explicit PhotonAnalysisAlg(std::string name = "PhotonAnalysis", const Config& config = Config{})
         : Algorithm(std::move(name)), m_config(config), m_cutflow("Photon Analysis") {
-        required_services(m_hist, m_photon_cuts);
+        required_services(m_hist, m_photon_cuts, m_ntuple);
         declare_banks("RUN::config", "REC::Particle", "REC::Calorimeter");
         declare_config(m_config);
+        declare_ntuple(m_pair_writer, "photon_pairs", m_config.enable_pair_ntuple);
     }
 
     [[nodiscard]] auto config() const -> const Config& { return m_config; }
@@ -159,16 +226,18 @@ class PhotonAnalysisAlg : public framework::Algorithm {
         const auto scores = m_photon_cuts->gbt_scores(event.get_bank("RUN::config"), event.get_bank("REC::Particle"),
                                                       event.get_bank("REC::Calorimeter"));
 
-        int n_selected = 0;
+        std::vector<const Particle*> selected;
         for (const auto& photon : photons) {
-            if (process_photon(photon, electron, scores)) ++n_selected;
+            if (process_photon(photon, electron, scores)) selected.push_back(&photon);
         }
-        h.n_photons_selected.fill(static_cast<double>(n_selected));
+        h.n_photons_selected.fill(static_cast<double>(selected.size()));
+        fill_symmetric_pairs(selected);
         return StatusCode::SUCCESS();
     }
 
     auto on_finalize() -> StatusCode override {
         m_cutflow.print();
+        if (m_ntuple && m_pair_writer) Log::info(name(), "N-tuple 'photon_pairs' has {} entries", m_ntuple->get_entries("photon_pairs"));
         return StatusCode::SUCCESS();
     }
 
@@ -178,6 +247,8 @@ class PhotonAnalysisAlg : public framework::Algorithm {
 
     framework::ServiceRef<framework::HistogramService> m_hist;
     framework::ServiceRef<framework::PhotonCutsService> m_photon_cuts;
+    framework::ServiceRef<framework::NTupleService> m_ntuple;
+    framework::NTupleWriter<PhotonPairNTupleData> m_pair_writer;
 
     static auto on(bool enabled) -> const char* { return enabled ? "on" : "OFF"; }
     static auto finite_or_zero(double x) -> double { return std::isnan(x) ? 0.0 : x; }
@@ -220,8 +291,120 @@ class PhotonAnalysisAlg : public framework::Algorithm {
         framework::H1<> e_gamma_angle_before{mh::regular(0.0, 60.0, 240)};
         framework::H1<> e_gamma_angle_after{mh::regular(0.0, 60.0, 240)};
         framework::H2<> e_gamma_angle_vs_E_before{mh::regular(0.0, 5.0, 100), mh::regular(0.0, 60.0, 120)};
+
+        // Energy correction, first step: IM(gg) vs E1 for pairs with E1 - E2 < 0.01 GeV
+        framework::H2<> mgg_vs_E1{mh::regular(0.2, 2.5, 46), mh::regular(0.0, 0.3, 300)};
     };
     Histograms h;
+
+    // Pairing of rgd-pi0 v1.0.0: src/core/Constants.hpp (kPi0MassGeV) and the OB pairing block
+    // of config/cuts.json. Kept as constants here, not TOML fields: they must match the analysis.
+    static constexpr double kPi0Mass = 0.1349768;      // GeV, pairing.pi0_mass_gev
+    static constexpr double kMassWindow = 0.2;         // GeV, pairing.mass_window_gev (strict)
+    static constexpr double kMinMgg = 0.001;           // GeV, pairing.min_mgg_gev (strict)
+    static constexpr double kOpenA = 17.561;           // deg, pairing.opening_angle.a_deg
+    static constexpr double kOpenB = 0.756;            // 1/GeV, pairing.opening_angle.b_inv_gev
+    static constexpr double kOpenOffset = 1.0;         // deg, pairing.opening_angle.offset_deg
+    static constexpr double kMaxDeltaE = 0.01;         // GeV, E1 - E2 < 0.01 (CLAS note 2006-015, Sec. 2.1)
+
+    struct GGPair {
+        double mgg{};  ///< GeV
+        double E1{};   ///< GeV, the more energetic photon
+        double E2{};   ///< GeV
+    };
+
+    /// Admissibility of rgd-pi0's admissible_pair(): same formulas, same order, same bounds.
+    static auto admissible(const Particle& a, const Particle& b) -> std::optional<GGPair> {
+        const double px = a.px() + b.px();
+        const double py = a.py() + b.py();
+        const double pz = a.pz() + b.pz();
+        const double Ea = a.p();
+        const double Eb = b.p();
+        const double e = Ea + Eb;
+        const double p_mag = std::sqrt(px * px + py * py + pz * pz);
+        // m^2 = E^2 - |p|^2 can round to a tiny negative value for collinear photons: clamp at 0,
+        // as rgd-pi0 does.
+        const double m2 = e * e - p_mag * p_mag;
+        const double mgg = (m2 > 0.0) ? std::sqrt(m2) : 0.0;
+
+        // Opening angle in degrees; a zero-length vector gives 0 (rgd-pi0 kin::angle_between_deg).
+        double theta_deg = 0.0;
+        if (Ea > 0.0 && Eb > 0.0) {
+            const double c = (a.px() * b.px() + a.py() * b.py() + a.pz() * b.pz()) / (Ea * Eb);
+            theta_deg = std::acos(std::clamp(c, -1.0, 1.0)) * 180.0 / M_PI;
+        }
+        const double theta_min = kOpenA * std::exp(-kOpenB * p_mag) + kOpenOffset;
+
+        if (!(mgg > kMinMgg)) return std::nullopt;
+        if (!(theta_deg > theta_min)) return std::nullopt;
+        if (!(std::abs(mgg - kPi0Mass) < kMassWindow)) return std::nullopt;
+        return GGPair{mgg, std::max(Ea, Eb), std::min(Ea, Eb)};
+    }
+
+    /// One "photon_pairs" row; photon 1 is the more energetic one (same choice as GGPair::E1).
+    auto fill_pair_row(const Particle& a, const Particle& b, const GGPair& pr, int n_photons) -> void {
+        const bool a_first = a.p() >= b.p();
+        const Particle& g1 = a_first ? a : b;
+        const Particle& g2 = a_first ? b : a;
+        auto& r = m_pair_writer.data();
+        r.E1 = pr.E1;
+        r.E2 = pr.E2;
+        r.mgg = pr.mgg;
+        r.open_deg = g1.theta(g2) * 180.0 / M_PI;  // Particle::theta(other) is in radians
+        r.sec1 = g1.calo().pcal_sector;
+        r.sec2 = g2.calo().pcal_sector;
+        r.theta1 = g1.theta();
+        r.theta2 = g2.theta();
+        r.phi1 = g1.phi();
+        r.phi2 = g2.phi();
+        r.n_photons = n_photons;
+        // calorimeter layer energies; a layer with no cluster is NaN in calo(), stored as 0
+        auto e0 = [](double x) { return std::isfinite(x) ? x : 0.0; };
+        const auto c1 = g1.calo();
+        const auto c2 = g2.calo();
+        r.epcal1 = e0(c1.pcal_energy);
+        r.epcal2 = e0(c2.pcal_energy);
+        r.ein1 = e0(c1.inner_energy);
+        r.ein2 = e0(c2.inner_energy);
+        r.eout1 = e0(c1.outer_energy);
+        r.eout2 = e0(c2.outer_energy);
+        m_pair_writer.fill();
+    }
+
+    /// Greedy exclusive pairing of rgd-pi0's find_gg_pairs(), then the E1 - E2 cut and the fill.
+    auto fill_symmetric_pairs(const std::vector<const Particle*>& photons) -> void {
+        const std::size_t n = photons.size();
+        if (n < 2) return;
+        std::vector<bool> used(n, false);
+        for (std::size_t sweep = 0; sweep < n / 2; ++sweep) {
+            bool found = false;
+            double best_dm = std::numeric_limits<double>::max();
+            std::size_t best_i = 0;
+            std::size_t best_j = 0;
+            GGPair best{};
+            for (std::size_t i = 0; i < n; ++i) {
+                if (used[i]) continue;
+                for (std::size_t j = i + 1; j < n; ++j) {
+                    if (used[j]) continue;
+                    const auto v = admissible(*photons[i], *photons[j]);
+                    if (!v.has_value()) continue;
+                    const double dm = std::abs(v->mgg - kPi0Mass);
+                    if (dm < best_dm) {  // strict: ties keep the lowest (i, j), as in rgd-pi0
+                        best_dm = dm;
+                        best_i = i;
+                        best_j = j;
+                        best = *v;
+                        found = true;
+                    }
+                }
+            }
+            if (!found) break;
+            used[best_i] = true;
+            used[best_j] = true;
+            if (best.E1 - best.E2 < kMaxDeltaE) h.mgg_vs_E1.fill(best.E1, best.mgg);
+            if (m_pair_writer) fill_pair_row(*photons[best_i], *photons[best_j], best, static_cast<int>(n));
+        }
+    }
 
     /// Runs one photon through steps 1-8; true if it passes all the enabled cuts.
     auto process_photon(const Particle& photon, const Particle& electron, const std::map<int, double>& scores) -> bool {
@@ -338,6 +521,8 @@ class PhotonAnalysisAlg : public framework::Algorithm {
         svc->register_hist(d + "/e_gamma_angle_before", "#theta_{e#gamma}, before the cut;#theta_{e#gamma} [deg];Photons", h.e_gamma_angle_before);
         svc->register_hist(d + "/e_gamma_angle_after", "#theta_{e#gamma}, after the cut;#theta_{e#gamma} [deg];Photons", h.e_gamma_angle_after);
         svc->register_hist(d + "/e_gamma_angle_vs_E_before", "#theta_{e#gamma} vs E_{#gamma}, before the cut;E_{#gamma} [GeV];#theta_{e#gamma} [deg]", h.e_gamma_angle_vs_E_before);
+
+        svc->register_hist(d + "/Pi0/mgg_vs_E1", "IM(#gamma#gamma) vs E_{1}, E_{1} - E_{2} < 0.01 GeV;E_{1} [GeV];IM(#gamma#gamma) [GeV]", h.mgg_vs_E1);
     }
 };
 

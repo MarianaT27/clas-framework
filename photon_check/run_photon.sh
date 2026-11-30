@@ -8,9 +8,13 @@
 #
 # Runs: photon_check/runs.txt, one line per target and polarity, "<target> <OB|IB> <run>", e.g.
 #   LD2 OB 18543
-# Targets LD2, CxC, CuSn. Lines starting with # are skipped. Every line is run, one after the other.
+# Targets LD2, CxC, CuSn, Cu, Sn. Lines starting with # are skipped. Every line is run, one after the other.
+# Cu and Sn are the two foils of a CuSn run: give the CuSn run number on a "Cu" line and on a "Sn" line.
+# Their input is the CuSn file; the config target is Cu or Sn, so the electron vertex cut keeps only that
+# foil (VzCorrectorService: corrected vz in the Cu window or in the Sn window, instead of either for CuSn).
 #
 # Input : /cache/clas12/rg-d/production/pass1/recon/<T>/dst/train/sidis/sidis_<run, 6 digits>.hipo
+#         (<T> = CuSn for Cu and Sn lines)
 #         (SIDIS train: FD trigger electron, p > 1.8 GeV, vz < 5 cm, Q2 > 0.8 GeV2, W > 1.7 GeV,
 #          1 in 5 events kept for 0.8 < Q2 < 2.0 GeV2; no cut on photons)
 # Output: $OUT/root/photon_<T>_<POL>_<run>.root     histograms (PhotonAnalysis/...)
@@ -89,9 +93,11 @@ TOML
 
 while read -r t pol run rest; do
   case "$t" in ''|\#*) continue ;; esac
-  case "$t" in LD2|CxC|CuSn) ;; *) echo "skipping line '$t $pol $run': target must be LD2, CxC or CuSn"; continue ;; esac
+  case "$t" in LD2|CxC|CuSn|Cu|Sn) ;; *) echo "skipping line '$t $pol $run': target must be LD2, CxC, CuSn, Cu or Sn"; continue ;; esac
   case "$pol" in OB|IB) ;; *) echo "skipping line '$t $pol $run': polarity must be OB or IB"; continue ;; esac
-  file=$(printf "%s/%s/dst/train/sidis/sidis_%06d.hipo" $TRAIN $t $run)
+  dir=$t
+  case "$t" in Cu|Sn) dir=CuSn ;; esac   # the two foils of a CuSn run: same file, foil chosen by the vertex cut
+  file=$(printf "%s/%s/dst/train/sidis/sidis_%06d.hipo" $TRAIN $dir $run)
   [ -f $file ] || { echo "=== $t $pol run $run: $file not found, skipped"; continue; }
   key=${t}_${pol}_${run}
   write_config $t $pol > $OUT/config/photon_$key.toml
