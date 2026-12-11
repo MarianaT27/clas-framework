@@ -199,6 +199,7 @@ struct PionCandidate {
     bool passes_momentum = false;
     bool passes_vz = false;
     double delta_vz = 0.0;           ///< Vz(e-) - Vz(pi), raw vertices [cm]
+    double cvt_phi12 = std::numeric_limits<double>::quiet_NaN();  ///< phi [deg, 0-360) at CVT layer 12; NaN if none
     bool passes_delta_vz = false;
     bool passes_delta_t = false;
     bool passes_all_cuts = false;
@@ -440,6 +441,16 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         H2Auto beta_vs_p{std::string(L) + " Central #beta vs p;p [GeV/c];#beta", 0, 10, 100, 0.0, 1.2, 100};
         H2Auto delta_t_vs_p{std::string(L) + " Central #Deltat vs p;p [GeV/c];#Deltat [ns]", 0, 10, 100, -2, 2, 1000};
         H2Auto p_vs_theta{std::string(L) + " Central p vs #theta;#theta [deg];p [GeV/c]", 0, 140, 200, 0, 5, 200};
+        H2Auto vz_vs_theta{std::string(L) + " Central v_{z} vs #theta;#theta [deg];v_{z} [cm]", 0, 140, 140, -40, 40, 100};
+        H1Auto delta_vz{std::string(L) + " Central #Deltav_{z} = v_{z}(e^{-}) - v_{z}(#pi);#Deltav_{z} [cm];Events", -20, 20, 400};
+        H1Auto cvt_phi12{std::string(L) + " Central #phi at CVT layer 12;#phi [deg];Events", 0, 360, 360};
+        H1Auto cvt_phi12_after_cvt_fiducial{std::string(L) + " Central #phi at CVT layer 12 (after CVT fiducial);#phi [deg];Events", 0, 360, 360};
+
+        H1Auto momentum_postcut{std::string(L) + " Central Momentum (post-cut);Momentum [GeV/c];Counts", 0.0, 11.0, 100};
+        H1Auto theta_postcut{std::string(L) + " Central #theta (post-cut);#theta [deg];Counts", 0.0, 180.0, 180};
+        H1Auto phi_postcut{std::string(L) + " Central #phi (post-cut);#phi [deg];Counts", -180.0, 180.0, 360};
+        H1Auto vz_postcut{std::string(L) + " Central v_{z} (post-cut);v_{z} [cm];Events", -40, 40, 200};
+        H2Auto delta_t_vs_p_postcut{std::string(L) + " Central #Deltat vs p (post-cut);p [GeV/c];#Deltat [ns]", 0, 10, 100, -2, 2, 1000};
     };
 
     // N-1 histograms (prefix "/Pion/Pi{Plus,Minus}/Forward/NMinus1").
@@ -558,7 +569,12 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
             const Target foil = foil_target(cand.vz);
             cand.delta_vz = electron_vz - cand.vz;
             cand.passes_dc_fiducial = pass_dc_fiducial_cut(traj, is_piplus);
-            cand.passes_cvt_fiducial = cand.is_central_detector ? pass_cvt_fiducial_cut(read_CVTTraj_bank(*pion.event(), pion.index())) : true;
+            cand.passes_cvt_fiducial = true;
+            if (cand.is_central_detector) {
+                const CVTTrajBank cvt = read_CVTTraj_bank(*pion.event(), pion.index());
+                cand.passes_cvt_fiducial = pass_cvt_fiducial_cut(cvt);
+                cand.cvt_phi12 = cvt_phi_layer12(cvt);
+            }
             cand.passes_chi2pid = pass_chi2pid_cut(cand.chi2pid);
             cand.passes_momentum = pass_momentum_cut(cand.p);
             cand.passes_vz = pass_vz_cut(cand, is_piplus);
@@ -612,6 +628,12 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
                 central.beta_vs_p.fill(cand.p, cand.beta);
                 if (cand.delta_t != 0.0) central.delta_t_vs_p.fill(cand.p, cand.delta_t);
                 central.p_vs_theta.fill(cand.theta, cand.p);
+                central.vz_vs_theta.fill(cand.theta, cand.vz);
+                if (!std::isnan(cand.delta_vz)) central.delta_vz.fill(cand.delta_vz);
+                if (!std::isnan(cand.cvt_phi12)) {
+                    central.cvt_phi12.fill(cand.cvt_phi12);
+                    if (cand.passes_cvt_fiducial) central.cvt_phi12_after_cvt_fiducial.fill(cand.cvt_phi12);
+                }
             }
         }
     }
@@ -621,10 +643,19 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         else           fill_pre_cut_histograms_impl(candidates, h_piminus_fwd, h_piminus_central, h_piminus_sectors);
     }
 
-    template <typename FwdH>
-    auto fill_post_cut_histograms_impl(const std::vector<PionCandidate>& candidates, FwdH& fwd, ForwardSectorHistograms& sec) -> void {
+    template <typename FwdH, typename CentralH>
+    auto fill_post_cut_histograms_impl(const std::vector<PionCandidate>& candidates, FwdH& fwd, CentralH& central, ForwardSectorHistograms& sec) -> void {
         for (const auto& cand : candidates) {
-            if (!cand.passes_all_cuts || !cand.is_forward_detector) continue;
+            if (!cand.passes_all_cuts) continue;
+            if (cand.is_central_detector) {
+                central.momentum_postcut.fill(cand.p);
+                central.theta_postcut.fill(cand.theta);
+                central.phi_postcut.fill(cand.phi);
+                central.vz_postcut.fill(cand.vz);
+                if (cand.delta_t != 0.0) central.delta_t_vs_p_postcut.fill(cand.p, cand.delta_t);
+                continue;
+            }
+            if (!cand.is_forward_detector) continue;
             fwd.momentum.fill(cand.p);
             fwd.theta.fill(cand.theta);
             fwd.phi.fill(cand.phi);
@@ -645,8 +676,8 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
     }
 
     auto fill_post_cut_histograms(const std::vector<PionCandidate>& candidates, bool is_piplus) -> void {
-        if (is_piplus) fill_post_cut_histograms_impl(candidates, h_piplus_fwd, h_piplus_sectors);
-        else           fill_post_cut_histograms_impl(candidates, h_piminus_fwd, h_piminus_sectors);
+        if (is_piplus) fill_post_cut_histograms_impl(candidates, h_piplus_fwd, h_piplus_central, h_piplus_sectors);
+        else           fill_post_cut_histograms_impl(candidates, h_piminus_fwd, h_piminus_central, h_piminus_sectors);
     }
 
     auto fill_ntuple(const std::vector<PionCandidate>& candidates, bool is_piplus) -> void {
@@ -830,6 +861,14 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         return traj.region1_edge > r1_min && traj.region2_edge > r2_min && traj.region3_edge > r3_min;
     }
 
+    /// phi = atan2(y, x) of the CVT layer-12 trajectory point, in [0, 360) deg; NaN if there is none.
+    static auto cvt_phi_layer12(const CVTTrajBank& traj) -> double {
+        if (!(traj.layers_found & (1u << 12))) return std::numeric_limits<double>::quiet_NaN();
+        double phi = std::atan2(traj.layer12_y, traj.layer12_x) * (180.0 / M_PI);
+        if (phi < 0) phi += 360.0;
+        return phi;
+    }
+
     /// RG-A pass-2 CVT fiducial cut, as in Iguana clas12::rga::FiducialFilterPass2
     /// (PassCVTFiducial; values from its Config.yaml): edge > 0 in CVT layers 1, 3, 5, 7, 12,
     /// a layer with no trajectory point passes; at layer 12, phi = atan2(y, x) in [0, 360) deg
@@ -843,8 +882,7 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         }
         if (traj.layers_found & (1u << 12)) {
             constexpr std::array<std::pair<double, double>, 3> phi_gaps = {{{25.0, 40.0}, {143.0, 158.0}, {265.0, 280.0}}};
-            double phi = std::atan2(traj.layer12_y, traj.layer12_x) * (180.0 / M_PI);
-            if (phi < 0) phi += 360.0;
+            const double phi = cvt_phi_layer12(traj);
             for (const auto& [lo, hi] : phi_gaps) {
                 if (phi > lo && phi < hi) return false;
             }
