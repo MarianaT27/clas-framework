@@ -9,7 +9,9 @@
 #   env BINS=pion_analysis nohup bash ib_check/pion/run_ib_pion.sh >& /volatile/clas12/mtenorio/pi0/ib_check/pion/run_vz.log &
 # All 6 target/polarity configurations at the same time (v1.4): set PARALLEL=1, e.g.
 #   env BINS=pion_analysis PARALLEL=1 nohup bash ib_check/pion/run_ib_pion.sh >& /volatile/clas12/mtenorio/pi0/ib_check/pion/run_dvz.log &
-#
+# Central-detector pions (v1.5): set CENTRAL=1 (adds enable_central_pions and enable_cvt_fiducial,
+# outputs pion_sel_cd_<T>_<POL>.root/.log), e.g.
+#   env BINS=pion_selection CENTRAL=1 PARALLEL=1 nohup bash ib_check/pion/run_ib_pion.sh >& /volatile/clas12/mtenorio/pi0/ib_check/pion/run_cd.log &
 # Runs (all on Lamiaa's run lists, all DST files on /cache):
 #   IB : LD2 18335 18309 18310 | CxC 18344 18401 | CuSn 18384 18379
 #   OB : LD2 18435             | CxC 18445       | CuSn 18591
@@ -91,6 +93,7 @@ enable_delta_vz_cut        = false
 enable_delta_t_cut         = true
 delta_t_sigma              = 3.0
 TOML
+  [ "${CENTRAL:-0}" = 1 ] && [ $bin = pion_selection ] && printf 'enable_central_pions       = true\nenable_cvt_fiducial        = true\n'
   fi
 }
 
@@ -103,6 +106,7 @@ run_key() {
   echo "=== $(date '+%F %T')  $key runs ${RUNS[$key]}: $(wc -l < $OUT/logs/files_${key}.txt) files"
   for bin in ${BINS:-pion_analysis pion_selection}; do
     short=${bin/pion_analysis/pion_ana}; short=${short/pion_selection/pion_sel}
+      [ "${CENTRAL:-0}" = 1 ] && short=${short}_cd
     cfg=$OUT/config/${short}_${key}.toml
     write_config $bin $t $pol > $cfg
     ./build/analyses/$bin --config $cfg --input "$files" --output $OUT/root/${short}_${key}.root > $OUT/logs/${short}_${key}.log 2>&1
