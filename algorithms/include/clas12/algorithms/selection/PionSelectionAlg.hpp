@@ -9,6 +9,7 @@
 #include <string_view>
 #include <type_traits>
 #include <vector>
+#include <clas12/CDReaders.hpp>
 #include <clas12/Constants.hpp>
 #include <clas12/ReadBank.hpp>
 #include <clas12/Target.hpp>
@@ -58,6 +59,9 @@ struct PionSelectionConfig {
     /// default so analyses that never applied it keep their selection unchanged.
     bool enable_delta_vz_cut = false;
     bool enable_central_pions = false;
+    /// CVT fiducial cut for CD pions (Iguana clas12::rga::FiducialFilterPass2): edge > 0 in
+    /// CVT layers 1, 3, 5, 7, 12 (missing layer passes) and phi at layer 12 outside the gaps.
+    bool enable_cvt_fiducial = true;
     double delta_t_sigma = 3.0;
     std::vector<double> sigma_scan_values = {};
 
@@ -108,6 +112,7 @@ struct PionSelectionConfig {
             field("delta_vz_piminus_min",       &T::delta_vz_piminus_min),
             field("delta_vz_piminus_max",       &T::delta_vz_piminus_max),
             field("enable_central_pions",       &T::enable_central_pions),
+            field("enable_cvt_fiducial",        &T::enable_cvt_fiducial),
             field("delta_t_sigma",              &T::delta_t_sigma),
             field("sigma_scan_values",          &T::sigma_scan_values));
     }
@@ -189,6 +194,7 @@ struct PionCandidate {
     bool is_central_detector = false;
 
     bool passes_dc_fiducial = false;
+    bool passes_cvt_fiducial = false;
     bool passes_chi2pid = false;
     bool passes_momentum = false;
     bool passes_vz = false;
@@ -218,7 +224,7 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         log_info("Target: {}", m_config.target == Target::LD2 ? "LD2" : "Other");
         log_info("Chi2PID range: [{}, {}], Momentum range: [{}, {}] GeV", m_config.chi2pid_min, m_config.chi2pid_max, m_config.momentum_min, m_config.momentum_max);
         log_info("Cut toggles: detector_region={}, fiducial={}, chi2pid={}, momentum={}, vz={}, delta_t={}", m_config.enable_detector_region_cut, m_config.enable_fiducial_cuts, m_config.enable_chi2pid_cut, m_config.enable_momentum_cut, m_config.enable_vz_cut, m_config.enable_delta_t_cut);
-        log_info("Central pions: {}", m_config.enable_central_pions ? "enabled" : "disabled");
+        log_info("Central pions: {}, CVT fiducial: {}", m_config.enable_central_pions ? "enabled" : "disabled", m_config.enable_cvt_fiducial ? "enabled" : "disabled");
         log_info("Polarity: {} (Delta-t coefficients: common note Table {})", to_string(m_config.polarity), m_config.polarity == Polarity::Outbending ? 6 : 7);
         log_info("DC fiducial [cm]: pi+ R1>{} R2>{} R3>{}, pi- R1>{} R2>{} R3>{}", m_config.dc_piplus_r1_min, m_config.dc_piplus_r2_min, m_config.dc_piplus_r3_min, m_config.dc_piminus_r1_min, m_config.dc_piminus_r2_min, m_config.dc_piminus_r3_min);
         if (m_config.enable_delta_vz_cut) {
@@ -465,6 +471,7 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         cf.pass("All Pions");
         return cf.check("Detector Region", m_config.enable_detector_region_cut, [&] { return c.is_forward_detector || (c.is_central_detector && m_config.enable_central_pions); })
             && cf.check("DC Fiducial", m_config.enable_fiducial_cuts, [&] { return !c.is_forward_detector || c.passes_dc_fiducial; })
+            && cf.check("CVT Fiducial", m_config.enable_cvt_fiducial, [&] { return !c.is_central_detector || c.passes_cvt_fiducial; })
             && cf.check("Chi2 PID", m_config.enable_chi2pid_cut, [&] { return c.passes_chi2pid; })
             && cf.check("Momentum", m_config.enable_momentum_cut, [&] { return c.passes_momentum; })
             && cf.check("Vertex Z", m_config.enable_vz_cut, [&] { return c.passes_vz; })
@@ -525,6 +532,11 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
                 cand.sector = scintillator.sector;
                 cand.tof_time = scintillator.time;
                 cand.tof_path = scintillator.path;
+            } else if (cand.is_central_detector) {
+                // CTOF hit (NaN time/path when there is none, which leaves delta_t = 0)
+                const CTOFBank ctof = read_CTOF_bank(*pion.event(), pion.index());
+                cand.tof_time = ctof.time;
+                cand.tof_path = ctof.path;
             }
 
             auto timing = CandidateUtils::compute_timing(cand.p, Constants::PIMASS, cand.beta, cand.tof_time, cand.tof_path, start_time);
@@ -546,6 +558,7 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
             const Target foil = foil_target(cand.vz);
             cand.delta_vz = electron_vz - cand.vz;
             cand.passes_dc_fiducial = pass_dc_fiducial_cut(traj, is_piplus);
+            cand.passes_cvt_fiducial = cand.is_central_detector ? pass_cvt_fiducial_cut(read_CVTTraj_bank(*pion.event(), pion.index())) : true;
             cand.passes_chi2pid = pass_chi2pid_cut(cand.chi2pid);
             cand.passes_momentum = pass_momentum_cut(cand.p);
             cand.passes_vz = pass_vz_cut(cand, is_piplus);
@@ -611,7 +624,7 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
     template <typename FwdH>
     auto fill_post_cut_histograms_impl(const std::vector<PionCandidate>& candidates, FwdH& fwd, ForwardSectorHistograms& sec) -> void {
         for (const auto& cand : candidates) {
-            if (!cand.passes_all_cuts) continue;
+            if (!cand.passes_all_cuts || !cand.is_forward_detector) continue;
             fwd.momentum.fill(cand.p);
             fwd.theta.fill(cand.theta);
             fwd.phi.fill(cand.phi);
@@ -653,7 +666,8 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         bool pass_vz = (skip == 4) || !m_config.enable_vz_cut || c.passes_vz;
         bool pass_dt = (skip == 5) || !m_config.enable_delta_t_cut || !c.is_forward_detector || c.passes_delta_t;
         bool pass_dvz = (skip == 6) || !m_config.enable_delta_vz_cut || c.passes_delta_vz;
-        return pass_det && pass_fid && pass_chi2 && pass_mom && pass_vz && pass_dt && pass_dvz;
+        bool pass_cvt = (skip == 7) || !m_config.enable_cvt_fiducial || !c.is_central_detector || c.passes_cvt_fiducial;
+        return pass_det && pass_fid && pass_chi2 && pass_mom && pass_vz && pass_dt && pass_dvz && pass_cvt;
     }
 
     template <typename NM1H>
@@ -816,6 +830,28 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         return traj.region1_edge > r1_min && traj.region2_edge > r2_min && traj.region3_edge > r3_min;
     }
 
+    /// RG-A pass-2 CVT fiducial cut, as in Iguana clas12::rga::FiducialFilterPass2
+    /// (PassCVTFiducial; values from its Config.yaml): edge > 0 in CVT layers 1, 3, 5, 7, 12,
+    /// a layer with no trajectory point passes; at layer 12, phi = atan2(y, x) in [0, 360) deg
+    /// must be outside the open intervals (25, 40), (143, 158), (265, 280).
+    static auto pass_cvt_fiducial_cut(const CVTTrajBank& traj) -> bool {
+        constexpr double edge_min = 0.0;
+        const std::array<std::pair<int, float>, 5> edges = {{{1, traj.layer1_edge}, {3, traj.layer3_edge}, {5, traj.layer5_edge}, {7, traj.layer7_edge}, {12, traj.layer12_edge}}};
+        for (const auto& [layer, edge] : edges) {
+            if (!(traj.layers_found & (1u << layer))) continue;  // layer missing: pass
+            if (!(edge > edge_min)) return false;
+        }
+        if (traj.layers_found & (1u << 12)) {
+            constexpr std::array<std::pair<double, double>, 3> phi_gaps = {{{25.0, 40.0}, {143.0, 158.0}, {265.0, 280.0}}};
+            double phi = std::atan2(traj.layer12_y, traj.layer12_x) * (180.0 / M_PI);
+            if (phi < 0) phi += 360.0;
+            for (const auto& [lo, hi] : phi_gaps) {
+                if (phi > lo && phi < hi) return false;
+            }
+        }
+        return true;
+    }
+
     auto pass_chi2pid_cut(double chi2pid) -> bool {
         return m_config.chi2pid_min < chi2pid && chi2pid < m_config.chi2pid_max;
     }
@@ -856,8 +892,9 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
             bool scan_passes_delta_t = pass_delta_t_cut(cand.p, cand.delta_t, is_piplus, n_sigma, foil_target(cand.vz));
             bool passes_detector_region = !m_config.enable_detector_region_cut || cand.is_forward_detector || (cand.is_central_detector && m_config.enable_central_pions);
             bool passes_fiducial = !m_config.enable_fiducial_cuts || !cand.is_forward_detector || cand.passes_dc_fiducial;
+            bool passes_cvt_fiducial = !m_config.enable_cvt_fiducial || !cand.is_central_detector || cand.passes_cvt_fiducial;
             bool passes_timing = !m_config.enable_delta_t_cut || (cand.is_forward_detector ? scan_passes_delta_t : true);
-            bool passes_all = passes_detector_region && passes_fiducial && (!m_config.enable_chi2pid_cut || cand.passes_chi2pid) && (!m_config.enable_momentum_cut || cand.passes_momentum) && (!m_config.enable_vz_cut || cand.passes_vz) && (!m_config.enable_delta_vz_cut || cand.passes_delta_vz) && passes_timing;
+            bool passes_all = passes_detector_region && passes_fiducial && passes_cvt_fiducial && (!m_config.enable_chi2pid_cut || cand.passes_chi2pid) && (!m_config.enable_momentum_cut || cand.passes_momentum) && (!m_config.enable_vz_cut || cand.passes_vz) && (!m_config.enable_delta_vz_cut || cand.passes_delta_vz) && passes_timing;
             if (passes_all) selected.push_back(cand.pion);
         }
         return selected;
