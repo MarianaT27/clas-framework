@@ -55,11 +55,11 @@ TEST(ElectronCutsServiceTest, Chi2PidHonoursCustomRange) {
 
 TEST(ElectronCutsServiceTest, MomentumStrictGreaterThan) {
     auto svc = make_default_service();
-    // Default minimum is MIN_ELECTRON_MOMENTUM = 2.0 GeV.
-    EXPECT_TRUE(svc.pass_momentum_cut(2.01));
+    // Default minimum is MIN_ELECTRON_MOMENTUM = 1.8 GeV.
+    EXPECT_TRUE(svc.pass_momentum_cut(1.81));
     EXPECT_TRUE(svc.pass_momentum_cut(5.0));
     // p == min should fail (strict >).
-    EXPECT_FALSE(svc.pass_momentum_cut(2.0));
+    EXPECT_FALSE(svc.pass_momentum_cut(1.8));
     EXPECT_FALSE(svc.pass_momentum_cut(0.8));
     EXPECT_FALSE(svc.pass_momentum_cut(0.0));
     EXPECT_FALSE(svc.pass_momentum_cut(-1.0));
@@ -99,14 +99,14 @@ TEST(ElectronCutsServiceTest, PcalFiducialMediumAndTightHardenCut) {
 // ---- DC edge cuts ----------------------------------------------------------
 
 TEST(ElectronCutsServiceTest, DcEdgeCutEnforcesAllThreeRegions) {
-    // Static method, no instance needed. Limits: R1 > 1.680, R2 > 2.0, R3 > 8.750.
-    EXPECT_TRUE(ElectronCutsService::pass_dc_edge_cut(1.7, 2.1, 8.8));
+    // Static method, no instance needed. Limits: R1 > 1.88, R2 > 2.08, R3 > 8.62.
+    EXPECT_TRUE(ElectronCutsService::pass_dc_edge_cut(1.9, 2.1, 8.7));
     EXPECT_TRUE(ElectronCutsService::pass_dc_edge_cut(10.0, 10.0, 10.0));
 
     // Boundary exactly => fail.
-    EXPECT_FALSE(ElectronCutsService::pass_dc_edge_cut(1.680, 2.1, 8.8));
-    EXPECT_FALSE(ElectronCutsService::pass_dc_edge_cut(1.7, 2.0, 8.8));
-    EXPECT_FALSE(ElectronCutsService::pass_dc_edge_cut(1.7, 2.1, 8.750));
+    EXPECT_FALSE(ElectronCutsService::pass_dc_edge_cut(1.88, 2.1, 8.7));
+    EXPECT_FALSE(ElectronCutsService::pass_dc_edge_cut(1.9, 2.08, 8.7));
+    EXPECT_FALSE(ElectronCutsService::pass_dc_edge_cut(1.9, 2.1, 8.62));
 }
 
 TEST(ElectronCutsServiceTest, DcEdgeCutStructDelegatesToPasses) {
