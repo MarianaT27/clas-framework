@@ -291,6 +291,7 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         for (auto& cand : piplus_candidates) {
             cand.passes_all_cuts = evaluate_cutflow(cand, m_cutflow_piplus);
             if (do_split) (void)evaluate_cutflow(cand, low_q2 ? m_cutflow_piplus_low : m_cutflow_piplus_high);
+            evaluate_region_cutflows(cand, m_cf_piplus_fd, m_cf_piplus_cd, do_split, low_q2);
         }
         fill_pre_cut_histograms(piplus_candidates, true);
         fill_nminus1_histograms(piplus_candidates, true);
@@ -302,6 +303,7 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         for (auto& cand : piminus_candidates) {
             cand.passes_all_cuts = evaluate_cutflow(cand, m_cutflow_piminus);
             if (do_split) (void)evaluate_cutflow(cand, low_q2 ? m_cutflow_piminus_low : m_cutflow_piminus_high);
+            evaluate_region_cutflows(cand, m_cf_piminus_fd, m_cf_piminus_cd, do_split, low_q2);
         }
         fill_pre_cut_histograms(piminus_candidates, false);
         fill_nminus1_histograms(piminus_candidates, false);
@@ -353,6 +355,17 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
             m_cutflow_piminus_low.print();
             m_cutflow_piminus_high.print();
         }
+        // Per-region cutflows (FD and CD separately; stages that do not apply to a region pass everything there)
+        m_cf_piplus_fd.all.print();
+        m_cf_piplus_cd.all.print();
+        m_cf_piminus_fd.all.print();
+        m_cf_piminus_cd.all.print();
+        if (!std::isnan(m_config.train_q2_split)) {
+            for (auto* cf : {&m_cf_piplus_fd, &m_cf_piplus_cd, &m_cf_piminus_fd, &m_cf_piminus_cd}) {
+                cf->low.print();
+                cf->high.print();
+            }
+        }
 
         Log::print_yield_summary_table("Pion Analysis Statistics", {"Particle", "Passing All Cuts"}, {{"π⁺", fmt::format("{}", piplus_count)}, {"π⁻", fmt::format("{}", piminus_count)}});
 
@@ -391,6 +404,26 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
     Cutflow m_cutflow_piplus_high;
     Cutflow m_cutflow_piminus_low;
     Cutflow m_cutflow_piminus_high;
+
+    /// One region's cutflow, plus its two train-Q2 halves (filled only when train_q2_split is set).
+    struct RegionCutflows {
+        Cutflow all;
+        Cutflow low;
+        Cutflow high;
+        explicit RegionCutflows(const std::string& base) : all(base), low(base + " (train Q² < split)"), high(base + " (train Q² >= split)") {}
+    };
+    RegionCutflows m_cf_piplus_fd{"π⁺ Selection FD"};
+    RegionCutflows m_cf_piplus_cd{"π⁺ Selection CD"};
+    RegionCutflows m_cf_piminus_fd{"π⁻ Selection FD"};
+    RegionCutflows m_cf_piminus_cd{"π⁻ Selection CD"};
+
+    /// Send a candidate through the cutflow of its own region (FD or CD), and its train-Q2 half if split.
+    auto evaluate_region_cutflows(const PionCandidate& c, RegionCutflows& fd, RegionCutflows& cd, bool do_split, bool low_q2) const -> void {
+        RegionCutflows* r = c.is_forward_detector ? &fd : (c.is_central_detector ? &cd : nullptr);
+        if (!r) return;
+        (void)evaluate_cutflow(c, r->all);
+        if (do_split) (void)evaluate_cutflow(c, low_q2 ? r->low : r->high);
+    }
 
     std::atomic<size_t> m_piplus_pcal_nan{0};
     std::atomic<size_t> m_piminus_pcal_nan{0};
