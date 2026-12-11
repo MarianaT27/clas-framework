@@ -31,9 +31,9 @@
 # Photon cuts: the PhotonAnalysisAlg defaults = the production photon selection (photon_check/PROVENANCE.md).
 # =====================================================================================
 set -u
-OUT=/volatile/clas12/mtenorio/pi0/photon_check
+OUT=${OUT:-/volatile/clas12/mtenorio/pi0/photon_check}
 TRAIN=/cache/clas12/rg-d/production/pass1/recon
-RUNLIST=photon_check/runs.txt
+RUNLIST=${RUNLIST:-photon_check/runs.txt}
 THREADS=${THREADS:-4}
 [ -x build/analyses/photon_analysis ] || { echo "run this from the clas-framework folder, after building"; exit 1; }
 [ -s $RUNLIST ] || { echo "$RUNLIST is missing or empty"; exit 1; }
