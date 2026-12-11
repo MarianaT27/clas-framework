@@ -94,6 +94,7 @@ enable_delta_t_cut         = true
 delta_t_sigma              = 3.0
 TOML
   [ "${CENTRAL:-0}" = 1 ] && [ $bin = pion_selection ] && printf 'enable_central_pions       = true\nenable_cvt_fiducial        = true\n'
+    [ "${SIDIS:-0}" = 1 ] && [ $bin = pion_selection ] && printf 'train_q2_split             = 2.0\n'
   fi
 }
 
@@ -101,12 +102,15 @@ run_key() {
   local key=$1 t pol files bin short cfg r
   t=${key%_*}; pol=${key#*_}
   : > $OUT/logs/files_${key}.txt
-  for r in ${RUNS[$key]}; do ls -d $DST/$t/dst/recon/0$r/*.hipo >> $OUT/logs/files_${key}.txt; done
+    for r in ${RUNS[$key]}; do
+    if [ "${SIDIS:-0}" = 1 ]; then ls -d $DST/$t/dst/train/sidis/sidis_0$r.hipo; else ls -d $DST/$t/dst/recon/0$r/*.hipo; fi >> $OUT/logs/files_${key}.txt
+  done
   files=$(paste -sd, $OUT/logs/files_${key}.txt)
   echo "=== $(date '+%F %T')  $key runs ${RUNS[$key]}: $(wc -l < $OUT/logs/files_${key}.txt) files"
   for bin in ${BINS:-pion_analysis pion_selection}; do
     short=${bin/pion_analysis/pion_ana}; short=${short/pion_selection/pion_sel}
       [ "${CENTRAL:-0}" = 1 ] && short=${short}_cd
+      [ "${SIDIS:-0}" = 1 ] && short=${short}_sidis
     cfg=$OUT/config/${short}_${key}.toml
     write_config $bin $t $pol > $cfg
     ./build/analyses/$bin --config $cfg --input "$files" --output $OUT/root/${short}_${key}.root > $OUT/logs/${short}_${key}.log 2>&1

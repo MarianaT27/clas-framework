@@ -65,6 +65,13 @@ struct PionSelectionConfig {
     double delta_t_sigma = 3.0;
     std::vector<double> sigma_scan_values = {};
 
+    /// SIDIS-train prescale split (RGDSidisWagon keeps 1 in 5 events with 0.8 < Q2 < 2.0 GeV2).
+    /// When set (e.g. 2.0), the pi+/pi- cutflows are also counted separately for Q2 < split and
+    /// Q2 >= split, with Q2 computed as in RGDSidisWagon: -(k - k')^2, k = (0, 0, E, E) with
+    /// E = train_beam_energy, k' from the trigger electron's REC::Particle momentum. NaN = off.
+    double train_q2_split = std::numeric_limits<double>::quiet_NaN();
+    double train_beam_energy = 10.54;
+
     // DC fiducial thresholds [cm] (edge > threshold in each region). Defaults: common note
     // Sec. 5.4 (OB, LD2 values of Fig. 5.14), applied to every target and polarity.
     double dc_piplus_r1_min  = 3.875;
@@ -114,7 +121,9 @@ struct PionSelectionConfig {
             field("enable_central_pions",       &T::enable_central_pions),
             field("enable_cvt_fiducial",        &T::enable_cvt_fiducial),
             field("delta_t_sigma",              &T::delta_t_sigma),
-            field("sigma_scan_values",          &T::sigma_scan_values));
+            field("sigma_scan_values",          &T::sigma_scan_values),
+            field("train_q2_split",             &T::train_q2_split),
+            field("train_beam_energy",          &T::train_beam_energy));
     }
 };
 
@@ -212,7 +221,9 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
    public:
 
     explicit PionSelectionAlg(std::string name = "PionSelection", Config config = {})
-        : ConfigurableAlgorithm(std::move(name), std::move(config)), m_cutflow_piplus("π⁺ Selection"), m_cutflow_piminus("π⁻ Selection") {
+        : ConfigurableAlgorithm(std::move(name), std::move(config)), m_cutflow_piplus("π⁺ Selection"), m_cutflow_piminus("π⁻ Selection"),
+          m_cutflow_piplus_low("π⁺ Selection (train Q² < split)"), m_cutflow_piplus_high("π⁺ Selection (train Q² >= split)"),
+          m_cutflow_piminus_low("π⁻ Selection (train Q² < split)"), m_cutflow_piminus_high("π⁻ Selection (train Q² >= split)") {
         if (!m_config.sigma_scan.empty()) m_config.sigma_scan_values = m_config.sigma_scan;
         wire_services(*this);  // reflects ServiceRef members (refl-cpp)
         declare_banks_typed<bankdefs::REC_Event, bankdefs::REC_Particle, bankdefs::REC_Scintillator, bankdefs::REC_Calorimeter, bankdefs::REC_Traj>();
@@ -244,6 +255,7 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
             log_info("Delta-Vz cut: disabled");
         }
         log_info("Delta-t sigma: {}", m_config.delta_t_sigma);
+        if (!std::isnan(m_config.train_q2_split)) log_info("Train Q2 split: cutflows also counted for Q2 < {} and Q2 >= {} GeV2 (Q2 as in RGDSidisWagon, beam {} GeV)", m_config.train_q2_split, m_config.train_q2_split, m_config.train_beam_energy);
         if (!m_config.sigma_scan_values.empty()) log_info("Sigma scan enabled with values: [{}]", fmt::join(m_config.sigma_scan_values, ", "));
 
         // PionSelectionConfig has no enable_histograms flag, so (as before)
@@ -271,9 +283,15 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         // Trigger-electron vertex for the Delta-Vz cut (raw vz, as in the common note).
         const auto electron_opt = event.retrieve_typed(Keys::TriggerElectron);
         const double electron_vz = electron_opt ? electron_opt->vz() : std::numeric_limits<double>::quiet_NaN();
+        // Train prescale split: Q2 exactly as in RGDSidisWagon (no momentum corrections).
+        const bool do_split = !std::isnan(m_config.train_q2_split) && electron_opt.has_value();
+        const bool low_q2 = do_split && train_q2(*electron_opt) < m_config.train_q2_split;
 
         auto piplus_candidates = build_pion_candidates(event.pions_plus(), start_time, true, electron_vz);
-        for (auto& cand : piplus_candidates) cand.passes_all_cuts = evaluate_cutflow(cand, m_cutflow_piplus);
+        for (auto& cand : piplus_candidates) {
+            cand.passes_all_cuts = evaluate_cutflow(cand, m_cutflow_piplus);
+            if (do_split) (void)evaluate_cutflow(cand, low_q2 ? m_cutflow_piplus_low : m_cutflow_piplus_high);
+        }
         fill_pre_cut_histograms(piplus_candidates, true);
         fill_nminus1_histograms(piplus_candidates, true);
         fill_post_cut_histograms(piplus_candidates, true);
@@ -281,7 +299,10 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         auto selected_piplus = collect_passing_particles(piplus_candidates);
 
         auto piminus_candidates = build_pion_candidates(event.pions_minus(), start_time, false, electron_vz);
-        for (auto& cand : piminus_candidates) cand.passes_all_cuts = evaluate_cutflow(cand, m_cutflow_piminus);
+        for (auto& cand : piminus_candidates) {
+            cand.passes_all_cuts = evaluate_cutflow(cand, m_cutflow_piminus);
+            if (do_split) (void)evaluate_cutflow(cand, low_q2 ? m_cutflow_piminus_low : m_cutflow_piminus_high);
+        }
         fill_pre_cut_histograms(piminus_candidates, false);
         fill_nminus1_histograms(piminus_candidates, false);
         fill_post_cut_histograms(piminus_candidates, false);
@@ -325,6 +346,13 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
 
         m_cutflow_piplus.print();
         m_cutflow_piminus.print();
+        if (!std::isnan(m_config.train_q2_split)) {
+            log_info("Train Q2 split at {} GeV2: weighted count = 5 x (Q2 < split) + (Q2 >= split)", m_config.train_q2_split);
+            m_cutflow_piplus_low.print();
+            m_cutflow_piplus_high.print();
+            m_cutflow_piminus_low.print();
+            m_cutflow_piminus_high.print();
+        }
 
         Log::print_yield_summary_table("Pion Analysis Statistics", {"Particle", "Passing All Cuts"}, {{"π⁺", fmt::format("{}", piplus_count)}, {"π⁻", fmt::format("{}", piminus_count)}});
 
@@ -359,6 +387,10 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
 
     Cutflow m_cutflow_piplus;
     Cutflow m_cutflow_piminus;
+    Cutflow m_cutflow_piplus_low;
+    Cutflow m_cutflow_piplus_high;
+    Cutflow m_cutflow_piminus_low;
+    Cutflow m_cutflow_piminus_high;
 
     std::atomic<size_t> m_piplus_pcal_nan{0};
     std::atomic<size_t> m_piminus_pcal_nan{0};
@@ -859,6 +891,16 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         const double r2_min = is_piplus ? m_config.dc_piplus_r2_min : m_config.dc_piminus_r2_min;
         const double r3_min = is_piplus ? m_config.dc_piplus_r3_min : m_config.dc_piminus_r3_min;
         return traj.region1_edge > r1_min && traj.region2_edge > r2_min && traj.region3_edge > r3_min;
+    }
+
+    /// Q2 as computed in RGDSidisWagon: q = k - k', Q2 = -q^2, with k = (0, 0, E, E), E = train_beam_energy,
+    /// and k' = (px, py, pz, sqrt(p^2 + m_e^2)) from REC::Particle (no corrections), m_e = 0.000511 GeV.
+    auto train_q2(const Particle& e) const -> double {
+        constexpr double m_e = 0.000511;
+        const double E = m_config.train_beam_energy;
+        const double ee = std::sqrt(e.px() * e.px() + e.py() * e.py() + e.pz() * e.pz() + m_e * m_e);
+        const double qx = -e.px(), qy = -e.py(), qz = E - e.pz(), qe = E - ee;
+        return -(qe * qe - qx * qx - qy * qy - qz * qz);
     }
 
     /// phi = atan2(y, x) of the CVT layer-12 trajectory point, in [0, 360) deg; NaN if there is none.
