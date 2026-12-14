@@ -80,14 +80,14 @@ struct PionSelectionConfig {
     double train_q2_split = std::numeric_limits<double>::quiet_NaN();
     double train_beam_energy = 10.54;
 
-    // DC fiducial thresholds [cm] (edge > threshold in each region). Defaults: common note
-    // Sec. 5.4 (OB, LD2 values of Fig. 5.14), applied to every target and polarity.
-    double dc_piplus_r1_min  = 3.875;
-    double dc_piplus_r2_min  = 4.375;
-    double dc_piplus_r3_min  = 2.625;
-    double dc_piminus_r1_min = 2.125;
-    double dc_piminus_r2_min = 3.625;
-    double dc_piminus_r3_min = 9.625;
+    // DC fiducial thresholds [cm] (edge > threshold in each region) override. NaN = use the built-in
+    // value of the common note (Sec. 5.4) for this charge and polarity (dc_threshold).
+    double dc_piplus_r1_min  = std::numeric_limits<double>::quiet_NaN();
+    double dc_piplus_r2_min  = std::numeric_limits<double>::quiet_NaN();
+    double dc_piplus_r3_min  = std::numeric_limits<double>::quiet_NaN();
+    double dc_piminus_r1_min = std::numeric_limits<double>::quiet_NaN();
+    double dc_piminus_r2_min = std::numeric_limits<double>::quiet_NaN();
+    double dc_piminus_r3_min = std::numeric_limits<double>::quiet_NaN();
 
     // Delta-Vz window [cm] override (Vz(e-) - Vz(pi)). NaN = use the built-in OB / IB windows
     // of the common note (Sec. 5.3), per target.
@@ -213,6 +213,7 @@ struct PionCandidate {
     bool is_forward_detector = false;
     bool is_central_detector = false;
     bool has_ctof = false;           ///< CD pion with a CTOF hit and path > 0 (Delta-t defined)
+    bool has_ftof = false;           ///< FD pion with an FTOF hit and path > 0 (Delta-t defined)
 
     bool passes_dc_fiducial = false;
     bool passes_cvt_fiducial = false;
@@ -263,7 +264,8 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         } else {
             log_info("Raw Vz cut (CD pions): [-15, 5] cm");
         }
-        log_info("DC fiducial [cm]: pi+ R1>{} R2>{} R3>{}, pi- R1>{} R2>{} R3>{}", m_config.dc_piplus_r1_min, m_config.dc_piplus_r2_min, m_config.dc_piplus_r3_min, m_config.dc_piminus_r1_min, m_config.dc_piminus_r2_min, m_config.dc_piminus_r3_min);
+        log_info("DC fiducial [cm]: pi+ R1>{} R2>{} R3>{}, pi- R1>{} R2>{} R3>{}", dc_threshold(true, 1), dc_threshold(true, 2), dc_threshold(true, 3), dc_threshold(false, 1), dc_threshold(false, 2), dc_threshold(false, 3));
+        log_info("FD Delta-t: a pion with no FTOF hit is rejected");
         if (m_config.enable_delta_vz_cut) {
             const bool override_set = !std::isnan(m_config.delta_vz_piplus_min) && !std::isnan(m_config.delta_vz_piplus_max) && !std::isnan(m_config.delta_vz_piminus_min) && !std::isnan(m_config.delta_vz_piminus_max);
             const bool any_set = !std::isnan(m_config.delta_vz_piplus_min) || !std::isnan(m_config.delta_vz_piplus_max) || !std::isnan(m_config.delta_vz_piminus_min) || !std::isnan(m_config.delta_vz_piminus_max);
@@ -272,6 +274,7 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
                 return StatusCode::FAILURE();
             }
             log_info("Delta-Vz cut [cm] (e - pi): pi+ [{}, {}], pi- [{}, {}]{}", delta_vz_window(true, Target::LD2).min, delta_vz_window(true, Target::LD2).max, delta_vz_window(false, Target::LD2).min, delta_vz_window(false, Target::LD2).max, override_set ? " (config override, all targets)" : " (common note, LD2 row shown; per target and polarity)");
+            log_info("Delta-Vz cut (CD pions): |Delta-Vz| < 20 cm");
         } else {
             log_info("Delta-Vz cut: disabled");
         }
@@ -650,6 +653,7 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
                 cand.sector = scintillator.sector;
                 cand.tof_time = scintillator.time;
                 cand.tof_path = scintillator.path;
+                cand.has_ftof = scintillator.path > 0;  // false when there is no FTOF hit (path NaN)
             } else if (cand.is_central_detector) {
                 // CTOF hit (NaN time/path when there is none, which leaves delta_t = 0)
                 const CTOFBank ctof = read_CTOF_bank(*pion.event(), pion.index());
@@ -692,10 +696,14 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
             cand.passes_chi2pid = pass_chi2pid_cut(cand.chi2pid, cand.is_central_detector);
             cand.passes_momentum = pass_momentum_cut(cand.p, cand.is_central_detector);
             cand.passes_vz = pass_vz_cut(cand, is_piplus);
-            cand.passes_delta_vz = delta_vz_window(is_piplus, foil).contains(cand.delta_vz);  // false if electron_vz is NaN
+            // Delta-Vz: CD |Delta-Vz| < 20 cm (as RG-A, FD and CD hadrons); FD the common-note windows.
+            // Both false if electron_vz is NaN.
+            cand.passes_delta_vz = cand.is_central_detector ? std::abs(cand.delta_vz) < 20.0
+                                                            : delta_vz_window(is_piplus, foil).contains(cand.delta_vz);
+            // Delta-t: a pion with no TOF hit (FTOF in the FD, CTOF in the CD) is rejected.
             cand.passes_delta_t = cand.is_central_detector
                 ? pass_cd_delta_t_cut(cand, is_piplus, m_config.delta_t_sigma)
-                : pass_delta_t_cut(cand.p, cand.delta_t, is_piplus, m_config.delta_t_sigma, foil);
+                : (cand.has_ftof && pass_delta_t_cut(cand.p, cand.delta_t, is_piplus, m_config.delta_t_sigma, foil));
 
             candidates.push_back(std::move(cand));
         }
@@ -1006,11 +1014,25 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         return in_up || in_down;
     }
 
+    /// DC fiducial threshold [cm] for region 1, 2 or 3: the config value if set, else the common-note value
+    /// (Sec. 5.4) for this charge and polarity.
+    auto dc_threshold(bool is_piplus, int region) const -> double {
+        const double cfg[2][3] = {{m_config.dc_piminus_r1_min, m_config.dc_piminus_r2_min, m_config.dc_piminus_r3_min},
+                                  {m_config.dc_piplus_r1_min,  m_config.dc_piplus_r2_min,  m_config.dc_piplus_r3_min}};
+        const double v = cfg[is_piplus ? 1 : 0][region - 1];
+        if (!std::isnan(v)) return v;
+        static constexpr double ob_piminus[3] = {2.125, 3.625, 9.625};
+        static constexpr double ob_piplus[3]  = {3.75,  3.88,  5.54};
+        static constexpr double ib_piminus[3] = {3.62,  4.62,  6.12};
+        static constexpr double ib_piplus[3]  = {3.875, 4.375, 2.625};
+        const bool ob = (m_config.polarity == Polarity::Outbending);
+        const double* t = ob ? (is_piplus ? ob_piplus : ob_piminus) : (is_piplus ? ib_piplus : ib_piminus);
+        return t[region - 1];
+    }
+
     auto pass_dc_fiducial_cut(const DCTrajBank& traj, bool is_piplus) const -> bool {
-        const double r1_min = is_piplus ? m_config.dc_piplus_r1_min : m_config.dc_piminus_r1_min;
-        const double r2_min = is_piplus ? m_config.dc_piplus_r2_min : m_config.dc_piminus_r2_min;
-        const double r3_min = is_piplus ? m_config.dc_piplus_r3_min : m_config.dc_piminus_r3_min;
-        return traj.region1_edge > r1_min && traj.region2_edge > r2_min && traj.region3_edge > r3_min;
+        return traj.region1_edge > dc_threshold(is_piplus, 1) && traj.region2_edge > dc_threshold(is_piplus, 2)
+            && traj.region3_edge > dc_threshold(is_piplus, 3);
     }
 
     /// Q2 as computed in RGDSidisWagon: q = k - k', Q2 = -q^2, with k = (0, 0, E, E), E = train_beam_energy,
@@ -1145,7 +1167,7 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         std::vector<Particle> selected;
         for (const auto& cand : candidates) {
             bool scan_passes_delta_t = cand.is_central_detector ? pass_cd_delta_t_cut(cand, is_piplus, n_sigma)
-                                                                : pass_delta_t_cut(cand.p, cand.delta_t, is_piplus, n_sigma, foil_target(cand.vz));
+                                                                : (cand.has_ftof && pass_delta_t_cut(cand.p, cand.delta_t, is_piplus, n_sigma, foil_target(cand.vz)));
             bool passes_detector_region = !m_config.enable_detector_region_cut || cand.is_forward_detector || (cand.is_central_detector && m_config.enable_central_pions);
             bool passes_fiducial = !m_config.enable_fiducial_cuts || !cand.is_forward_detector || cand.passes_dc_fiducial;
             bool passes_cvt_fiducial = !m_config.enable_cvt_fiducial || !cand.is_central_detector || cand.passes_cvt_fiducial;

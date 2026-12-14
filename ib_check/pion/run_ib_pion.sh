@@ -28,7 +28,7 @@
 #   DC   : IB 2.58 / 2.51 / 1.37 cm (mini note), OB 1.88 / 2.08 / 8.62 cm (common note)
 #   PCAL : v, w > 9 cm (both)
 # Pion cuts in pion_selection: Delta-t with the common-note OB / IB values; DC fiducial with the common-note
-# values (Sec. 5.4) for both polarities; Delta-Vz switched off (CD windows not set yet).
+# values (Sec. 5.4) per charge and polarity; Delta-Vz on (FD: common-note windows; CD: |Delta-Vz| < 20 cm).
 # =====================================================================================
 set -u
 OUT=/volatile/clas12/mtenorio/pi0/ib_check/pion
@@ -93,7 +93,7 @@ enable_fiducial_cuts       = true
 enable_chi2pid_cut         = true
 enable_momentum_cut        = true
 enable_vz_cut              = true
-enable_delta_vz_cut        = false
+enable_delta_vz_cut        = true
 enable_delta_t_cut         = true
 delta_t_sigma              = 3.0
 TOML
