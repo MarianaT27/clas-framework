@@ -12,6 +12,9 @@
 # Central-detector pions (v1.5): set CENTRAL=1 (adds enable_central_pions and enable_cvt_fiducial,
 # outputs pion_sel_cd_<T>_<POL>.root/.log), e.g.
 #   env BINS=pion_selection CENTRAL=1 PARALLEL=1 nohup bash ib_check/pion/run_ib_pion.sh >& /volatile/clas12/mtenorio/pi0/ib_check/pion/run_cd.log &
+# With CENTRAL=1 (v1.7) every output goes to /volatile/clas12/mtenorio/clas-framework/cd_check instead, e.g.
+#   mkdir -p /volatile/clas12/mtenorio/clas-framework/cd_check/logs
+#   env BINS=pion_selection CENTRAL=1 SIDIS=1 PARALLEL=1 nohup bash ib_check/pion/run_ib_pion.sh >& /volatile/clas12/mtenorio/clas-framework/cd_check/logs/run_cd_sidis.log &
 # Runs (all on Lamiaa's run lists, all DST files on /cache):
 #   IB : LD2 18335 18309 18310 | CxC 18344 18401 | CuSn 18384 18379
 #   OB : LD2 18435             | CxC 18445       | CuSn 18591
@@ -21,14 +24,15 @@
 #   pion_analysis  -> root/pion_ana_<T>_<POL>.root   histograms for the figures (no pion cuts)
 #   pion_selection -> root/pion_sel_<T>_<POL>.root   pi+/pi- cutflow (printed in logs/pion_sel_<T>_<POL>.log)
 # The trigger electron uses the electron cuts of its polarity:
-#   SF   : SamplingFractionService (IB = mini note tab:sf-params-ib-new, OB = common note Table 13)
-#   DC   : IB 2.58 / 2.51 / 1.37 cm (mini note tab:dc-cuts-ib), OB 1.88 / 2.08 / 8.62 cm (common note Table 3)
+#   SF   : SamplingFractionService (IB = mini note, OB = common note)
+#   DC   : IB 2.58 / 2.51 / 1.37 cm (mini note), OB 1.88 / 2.08 / 8.62 cm (common note)
 #   PCAL : v, w > 9 cm (both)
-# Pion cuts in pion_selection: Delta-t from Table 6 (OB) / Table 7 (IB); DC fiducial with the common-note
-# values (Sec. 5.4) for both polarities; Delta-Vz switched off (no IB values yet).
+# Pion cuts in pion_selection: Delta-t with the common-note OB / IB values; DC fiducial with the common-note
+# values (Sec. 5.4) for both polarities; Delta-Vz switched off (CD windows not set yet).
 # =====================================================================================
 set -u
 OUT=/volatile/clas12/mtenorio/pi0/ib_check/pion
+[ "${CENTRAL:-0}" = 1 ] && OUT=/volatile/clas12/mtenorio/clas-framework/cd_check
 DST=/cache/clas12/rg-d/production/pass1/recon
 [ -x build/analyses/pion_analysis ] && [ -x build/analyses/pion_selection ] || { echo "run this from the clas-framework folder, after building"; exit 1; }
 mkdir -p $OUT/root $OUT/logs $OUT/config

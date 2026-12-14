@@ -19,7 +19,7 @@
  * Pions (v1.3): when the params file also holds the pion blocks
  * `<variant>_pim` / `<variant>_pip` (produced by ib_check/pion/export_vz_params.py
  * from the pion-mode npz of vz_correction.py), one extra corrector per pion
- * charge is loaded, with the pion windows of common note Table 8
+ * charge is loaded, with the pion windows of the common note
  * (`corrected_vz_pion`, `pass_vz_cut_pion`). Without those blocks the pion
  * functions fall back to the electron correction and windows (warning at init).
  *
@@ -49,7 +49,7 @@ class VzCorrectorService : public Service {
     static constexpr std::string_view service_name() { return "VzCorrectorService"; }
 
     // Voigt-fit Gaussian-equivalent (mu, sigma_eff) per peak, derived offline
-    // from vz_fit_corrected.py and quoted in the analysis note (Table:Vz-cuts).
+    // from vz_fit_corrected.py and quoted in the analysis note.
     struct VoigtWindow {
         double mu_lo;
         double sigma_lo;
@@ -131,7 +131,7 @@ class VzCorrectorService : public Service {
                 const VoigtWindow w = pion_voigt_window(m_config.target, m_config.polarity, is_piplus);
                 m_pion[i]->set_cut(w.mu_lo, w.sigma_lo, w.mu_hi, w.sigma_hi);
                 Log::info(name(),
-                          "Loaded pion variant '{}': Table 8 cut lo=[{:.3f} +/- {} x {:.3f}], hi=[{:.3f} +/- {} x {:.3f}]",
+                          "Loaded pion variant '{}': cut lo=[{:.3f} +/- {} x {:.3f}], hi=[{:.3f} +/- {} x {:.3f}]",
                           pkey, w.mu_lo, m_config.n_sigma, w.sigma_lo,
                           w.mu_hi, m_config.n_sigma, w.sigma_hi);
             } catch (const std::exception& e) {
@@ -192,7 +192,7 @@ class VzCorrectorService : public Service {
                  : m_corrector->apply(vz, p, theta_deg, phi_deg, sector);
     }
 
-    /// Pion Vz cut: pion correction + Table 8 windows (same target logic as
+    /// Pion Vz cut: pion correction + pion windows (same target logic as
     /// pass_vz_cut). Falls back to pass_vz_cut (electron) if the pion
     /// parameters are missing, and to the LD2 window when nothing is loaded.
     [[nodiscard]] auto pass_vz_cut_pion(double vz, double p, double theta_deg,
@@ -247,7 +247,7 @@ class VzCorrectorService : public Service {
         }
     }
 
-    /// Pion windows, common note Table 8 (mu, sigma_eff per foil). lo = downstream
+    /// Pion windows of the common note (mu, sigma_eff per foil). lo = downstream
     /// foil (less negative, Sn / C2 peak), hi = upstream foil (Cu / C1 peak),
     /// same convention as voigt_window.
     [[nodiscard]] static auto pion_voigt_window(Target target, Polarity polarity, bool is_piplus) -> VoigtWindow {
