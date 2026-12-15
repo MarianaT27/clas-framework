@@ -176,6 +176,7 @@ class ElectronSelectionAlg : public ConfigurableAlgorithm<ElectronSelectionConfi
         H2Auto chi2pid_vs_p{"#chi^{2}_{PID} vs p;p [GeV/c];#chi^{2}_{PID}", 0.0, 12.0, 100, -10.0, 10.0, 200};
         H2Auto vz_vs_phi{"v_{z} vs #phi;#phi [deg];v_{z} [cm]", -180.0, 180.0, 180, -20.0, 5.0, 100};
         H2Auto vz_vs_theta{"v_{z} vs #theta;#theta [deg];v_{z} [cm]", 0.0, 45.0, 90, -20.0, 5.0, 100};
+        H2Auto vz_vs_p{"v_{z} vs p;p [GeV/c];v_{z} [cm]", 0.0, 11.0, 110, -20.0, 5.0, 200};
         H2Auto vz_corr_vs_phi{"v_{z}^{corr} vs #phi;#phi [deg];v_{z}^{corr} [cm]", -180.0, 180.0, 180, -20.0, 5.0, 100};
         H2Auto vz_corr_vs_theta{"v_{z}^{corr} vs #theta;#theta [deg];v_{z}^{corr} [cm]", 0.0, 45.0, 90, -20.0, 5.0, 100};
         H2Auto theta_vs_phi{"#theta vs #phi;#phi [deg];#theta [deg]", -180.0, 180.0, 180, 0.0, 45.0, 90};
@@ -198,6 +199,7 @@ class ElectronSelectionAlg : public ConfigurableAlgorithm<ElectronSelectionConfi
             chi2pid_vs_p.fill(e.p(), e.chi2pid());
             vz_vs_phi.fill(e.phi(), e.vz());
             vz_vs_theta.fill(e.theta(), e.vz());
+            vz_vs_p.fill(e.p(), e.vz());
             vz_corr_vs_phi.fill(e.phi(), vz_corrected);
             vz_corr_vs_theta.fill(e.theta(), vz_corrected);
             theta_vs_phi.fill(e.phi(), e.theta());

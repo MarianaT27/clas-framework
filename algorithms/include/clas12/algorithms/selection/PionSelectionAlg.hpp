@@ -274,7 +274,7 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
                 return StatusCode::FAILURE();
             }
             log_info("Delta-Vz cut [cm] (e - pi): pi+ [{}, {}], pi- [{}, {}]{}", delta_vz_window(true, Target::LD2).min, delta_vz_window(true, Target::LD2).max, delta_vz_window(false, Target::LD2).min, delta_vz_window(false, Target::LD2).max, override_set ? " (config override, all targets)" : " (common note, LD2 row shown; per target and polarity)");
-            log_info("Delta-Vz cut (CD pions): |Delta-Vz| < 20 cm");
+            log_info("Delta-Vz cut (CD pions): |Delta-Vz| < 20 cm; CxC / CuSn: electron and pion in the same foil (raw Vz split at -5.5 cm)");
         } else {
             log_info("Delta-Vz cut: disabled");
         }
@@ -500,6 +500,9 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
 
         H2Auto chi2pid_vs_p{std::string(L) + " Forward #chi^{2}_{PID} vs p;p [GeV/c];#chi^{2}_{PID}", 0, 10, 100, -10, 10, 100};
         H2Auto vz_vs_theta{std::string(L) + " Forward v_{z} vs #theta;#theta [deg];v_{z} [cm]", 0, 45, 90, -40, 40, 100};
+        // raw Vz vs phi and vs p, before any pion cut (for the Vz vs angle / momentum figures)
+        H2Auto vz_vs_phi{std::string(L) + " Forward v_{z} vs #phi (pre-cut);#phi [deg];v_{z} [cm]", -180, 180, 180, -20, 5, 200};
+        H2Auto vz_vs_p{std::string(L) + " Forward v_{z} vs p (pre-cut);p [GeV/c];v_{z} [cm]", 0, 8, 80, -20, 5, 200};
         H2Auto delta_t_vs_theta{std::string(L) + " Forward #Deltat vs #theta;#theta [deg];#Deltat [ns]", 0, 45, 90, -2, 2, 100};
         H2Auto delta_t_vs_p_precut{std::string(L) + " Forward #Deltat vs p (pre-cut);p [GeV/c];#Deltat [ns]", 0, 10, 100, -2, 2, 1000};
 
@@ -537,6 +540,8 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         H2Auto p_vs_theta{std::string(L) + " Central p vs #theta;#theta [deg];p [GeV/c]", 0, 140, 200, 0, 5, 200};
         H2Auto vz_vs_theta{std::string(L) + " Central v_{z} vs #theta;#theta [deg];v_{z} [cm]", 0, 140, 140, -40, 40, 200};
         H2Auto vz_vs_phi{std::string(L) + " Central v_{z} vs #phi;#phi [deg];v_{z} [cm]", -180, 180, 180, -40, 40, 200};
+        // raw Vz vs p, before any pion cut (for the Vz vs angle / momentum figures)
+        H2Auto vz_vs_p{std::string(L) + " Central v_{z} vs p (pre-cut);p [GeV/c];v_{z} [cm]", 0, 3, 60, -20, 5, 200};
         H1Auto delta_vz{std::string(L) + " Central #Deltav_{z} = v_{z}(e^{-}) - v_{z}(#pi);#Deltav_{z} [cm];Events", -20, 20, 400};
         H1Auto delta_vz_up{std::string(L) + " Central #Deltav_{z} (e - #pi), #pi v_{z} < -5.5 cm;#Deltav_{z} [cm];Events", -20, 20, 400};
         H1Auto delta_vz_down{std::string(L) + " Central #Deltav_{z} (e - #pi), #pi v_{z} #geq -5.5 cm;#Deltav_{z} [cm];Events", -20, 20, 400};
@@ -544,6 +549,7 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         H1Auto delta_vz_vzcut{std::string(L) + " Central #Deltav_{z} (e - #pi), after the v_{z} cut;#Deltav_{z} [cm];Events", -20, 20, 400};
         H1Auto delta_vz_vzcut_up{std::string(L) + " Central #Deltav_{z} (e - #pi), after the v_{z} cut, #pi v_{z} < -5.5 cm;#Deltav_{z} [cm];Events", -20, 20, 400};
         H1Auto delta_vz_vzcut_down{std::string(L) + " Central #Deltav_{z} (e - #pi), after the v_{z} cut, #pi v_{z} #geq -5.5 cm;#Deltav_{z} [cm];Events", -20, 20, 400};
+        H1Auto delta_vz_dvzcut{std::string(L) + " Central #Deltav_{z} (e - #pi), after the v_{z} and #Deltav_{z} cuts;#Deltav_{z} [cm];Events", -20, 20, 400};
         H1Auto cvt_phi12{std::string(L) + " Central #phi at CVT layer 12;#phi [deg];Events", 0, 360, 360};
         H1Auto cvt_phi12_after_cvt_fiducial{std::string(L) + " Central #phi at CVT layer 12 (after CVT fiducial);#phi [deg];Events", 0, 360, 360};
         H2Auto cvt_phi12_vs_p{std::string(L) + " Central #phi at CVT layer 12 vs p;#phi [deg];p [GeV/c]", 0, 360, 360, 0, 3, 60};
@@ -696,9 +702,12 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
             cand.passes_chi2pid = pass_chi2pid_cut(cand.chi2pid, cand.is_central_detector);
             cand.passes_momentum = pass_momentum_cut(cand.p, cand.is_central_detector);
             cand.passes_vz = pass_vz_cut(cand, is_piplus);
-            // Delta-Vz: CD |Delta-Vz| < 20 cm (as RG-A, FD and CD hadrons); FD the common-note windows.
+            // Delta-Vz: CD |Delta-Vz| < 20 cm (as RG-A, FD and CD hadrons) and, on CxC / CuSn, electron and pion
+            // in the same foil (both raw Vz, split at -5.5 cm); FD the common-note windows.
             // Both false if electron_vz is NaN.
-            cand.passes_delta_vz = cand.is_central_detector ? std::abs(cand.delta_vz) < 20.0
+            const bool solid = (m_config.target == Target::CxC || m_config.target == Target::CuSn);
+            const bool same_foil = !solid || ((electron_vz < -5.5) == (cand.vz < -5.5));
+            cand.passes_delta_vz = cand.is_central_detector ? (std::abs(cand.delta_vz) < 20.0 && same_foil)
                                                             : delta_vz_window(is_piplus, foil).contains(cand.delta_vz);
             // Delta-t: a pion with no TOF hit (FTOF in the FD, CTOF in the CD) is rejected.
             cand.passes_delta_t = cand.is_central_detector
@@ -735,6 +744,8 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
                 fwd.pcal_lw_vs_lv.fill(cand.pcal_lv, cand.pcal_lw);
                 fwd.chi2pid_vs_p.fill(cand.p, cand.chi2pid);
                 fwd.vz_vs_theta.fill(cand.theta, cand.vz);
+                fwd.vz_vs_phi.fill(cand.phi, cand.vz);
+                fwd.vz_vs_p.fill(cand.p, cand.vz);
                 if (cand.delta_t != 0.0) fwd.delta_t_vs_theta.fill(cand.theta, cand.delta_t);
                 if (cand.delta_t != 0.0) fwd.delta_t_vs_p_precut.fill(cand.p, cand.delta_t);
                 if (cand.sector >= 1 && cand.sector <= 6) {
@@ -763,12 +774,14 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
                 if (cand.delta_t != 0.0) central.delta_t_vs_p.fill(cand.p, cand.delta_t);
                 central.p_vs_theta.fill(cand.theta, cand.p);
                 central.vz_vs_theta.fill(cand.theta, cand.vz);
+                central.vz_vs_p.fill(cand.p, cand.vz);
                 if (!std::isnan(cand.delta_vz)) {
                     central.delta_vz.fill(cand.delta_vz);
                     (cand.vz < -5.5 ? central.delta_vz_up : central.delta_vz_down).fill(cand.delta_vz);
                     if (cand.passes_vz) {
                         central.delta_vz_vzcut.fill(cand.delta_vz);
                         (cand.vz < -5.5 ? central.delta_vz_vzcut_up : central.delta_vz_vzcut_down).fill(cand.delta_vz);
+                        if (cand.passes_delta_vz) central.delta_vz_dvzcut.fill(cand.delta_vz);
                     }
                 }
                 if (!std::isnan(cand.cvt_phi12)) {

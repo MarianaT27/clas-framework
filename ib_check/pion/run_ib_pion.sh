@@ -17,7 +17,7 @@
 #   env BINS=pion_selection CENTRAL=1 SIDIS=1 PARALLEL=1 nohup bash ib_check/pion/run_ib_pion.sh >& /volatile/clas12/mtenorio/clas-framework/cd_check/logs/run_cd_sidis.log &
 # Runs (all on Lamiaa's run lists, all DST files on /cache):
 #   IB : LD2 18335 18309 18310 | CxC 18344 18401 | CuSn 18384 18379
-#   OB : LD2 18435             | CxC 18445       | CuSn 18591
+#   OB : LD2 18435 18646 19035 | CxC 18445 18509 18826 | CuSn 18591 18700 18936
 # The runs of one target and polarity are read together (one output per target/polarity).
 #
 # For each target and polarity:
@@ -39,7 +39,7 @@ mkdir -p $OUT/root $OUT/logs $OUT/config
 
 declare -A RUNS=(
   [LD2_IB]="18335 18309 18310" [CxC_IB]="18344 18401" [CuSn_IB]="18384 18379"
-  [LD2_OB]="18435"             [CxC_OB]="18445"       [CuSn_OB]="18591"
+  [LD2_OB]="18435 18646 19035"             [CxC_OB]="18445 18509 18826"       [CuSn_OB]="18591 18700 18936"
 )
 
 write_config() {   # $1 binary  $2 target  $3 IB|OB   (input and output are given on the command line)
