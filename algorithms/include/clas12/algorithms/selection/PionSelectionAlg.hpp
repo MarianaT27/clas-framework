@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include <clas12/CDReaders.hpp>
 #include <clas12/Constants.hpp>
@@ -489,6 +490,10 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         // Vz with the same VzCorrectorService pion correction used by the FD Vz cut (filled only when the service is present)
         H1Auto vz_corr_precut{std::string(L) + " Forward corrected v_{z} (pre-cut);v_{z} corrected [cm];Events", -20, 5, 500};
         H2Auto vz_corr_vs_sector{std::string(L) + " Forward corrected v_{z} vs sector (pre-cut);Sector;v_{z} corrected [cm]", 0.5, 6.5, 6, -20, 5, 500};
+        // corrected Vz vs theta, phi and p, before any pion cut (same pion correction as the FD Vz cut)
+        H2Auto vz_corr_vs_theta{std::string(L) + " Forward corrected v_{z} vs #theta (pre-cut);#theta [deg];v_{z} corrected [cm]", 0, 45, 90, -20, 5, 200};
+        H2Auto vz_corr_vs_phi{std::string(L) + " Forward corrected v_{z} vs #phi (pre-cut);#phi [deg];v_{z} corrected [cm]", -180, 180, 180, -20, 5, 200};
+        H2Auto vz_corr_vs_p{std::string(L) + " Forward corrected v_{z} vs p (pre-cut);p [GeV/c];v_{z} corrected [cm]", 0, 8, 80, -20, 5, 200};
 
         H1Auto pcal_lv_precut{std::string(L) + " Forward PCAL lv (pre-cut);lv [cm];Events", 0, 450, 200};
         H1Auto pcal_lw_precut{std::string(L) + " Forward PCAL lw (pre-cut);lw [cm];Events", 0, 450, 200};
@@ -519,6 +524,11 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         std::array<std::unique_ptr<H1<>>, 6> theta_sector = {};
         std::array<std::unique_ptr<H2<>>, 6> delta_t_vs_p_sector = {};
         std::array<std::unique_ptr<H2<>>, 6> delta_t_vs_p_precut_sector = {};
+        // CD pions (booked under ".../Central/VzCells"): raw Vz, p, theta per phi cell, for the CD Vz correction fit,
+        // filled only for CD pions passing every cut before the Vz cut.
+        // Cell = (FD-like sector s = 1..6, i.e. the 60 deg phi slice centred at 0, 60, 120, 180, -120, -60 deg,
+        //         10 deg phi bin i = 0..5 within it), the same cell layout as the FD pion correction.
+        std::array<std::unique_ptr<H3<>>, 36> cd_vz_p_theta = {};
     };
 
     // Central-detector histograms (prefix "/Pion/Pi{Plus,Minus}/Central").
@@ -542,6 +552,12 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
         H2Auto vz_vs_phi{std::string(L) + " Central v_{z} vs #phi;#phi [deg];v_{z} [cm]", -180, 180, 180, -40, 40, 200};
         // raw Vz vs p, before any pion cut (for the Vz vs angle / momentum figures)
         H2Auto vz_vs_p{std::string(L) + " Central v_{z} vs p (pre-cut);p [GeV/c];v_{z} [cm]", 0, 3, 60, -20, 5, 200};
+        // CD Vz "corrected" with the FD pion correction (test only, not used by any cut): sector taken as the FD sector
+        // whose phi centre is nearest the CD pion phi; the correction clamps theta to its FD theta range
+        H1Auto vz_corr{std::string(L) + " Central v_{z} with the FD pion correction (pre-cut);v_{z} corrected [cm];Events", -20, 5, 200};
+        H2Auto vz_corr_vs_theta{std::string(L) + " Central v_{z} with the FD pion correction vs #theta (pre-cut);#theta [deg];v_{z} corrected [cm]", 0, 140, 140, -20, 5, 200};
+        H2Auto vz_corr_vs_phi{std::string(L) + " Central v_{z} with the FD pion correction vs #phi (pre-cut);#phi [deg];v_{z} corrected [cm]", -180, 180, 180, -20, 5, 200};
+        H2Auto vz_corr_vs_p{std::string(L) + " Central v_{z} with the FD pion correction vs p (pre-cut);p [GeV/c];v_{z} corrected [cm]", 0, 3, 60, -20, 5, 200};
         H1Auto delta_vz{std::string(L) + " Central #Deltav_{z} = v_{z}(e^{-}) - v_{z}(#pi);#Deltav_{z} [cm];Events", -20, 20, 400};
         H1Auto delta_vz_up{std::string(L) + " Central #Deltav_{z} (e - #pi), #pi v_{z} < -5.5 cm;#Deltav_{z} [cm];Events", -20, 20, 400};
         H1Auto delta_vz_down{std::string(L) + " Central #Deltav_{z} (e - #pi), #pi v_{z} #geq -5.5 cm;#Deltav_{z} [cm];Events", -20, 20, 400};
@@ -621,6 +637,29 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
             h.delta_t_vs_p_precut_sector[sector - 1] = std::make_unique<H2<>>(mh::regular(0, 10, 100), mh::regular(-2, 2, 200));
             svc->register_hist(fwd + "/delta_t_vs_p_precut" + sec_suffix, fmt::format("{} Forward #Deltat vs p pre-cut (Sector {});p [GeV/c];#Deltat [ns]", label, sector), *h.delta_t_vs_p_precut_sector[sector - 1]);
         }
+        // CD Vz correction input (CD pions passing every cut before the Vz cut):
+        // Vz -13 to 0 cm (200 bins), p 0.2 to 3.0 GeV (0.4 GeV bins), theta 35 to 125 deg (2 deg bins)
+        const std::string central = fwd.substr(0, fwd.rfind('/')) + "/Central/VzCells";
+        for (int sector = 1; sector <= 6; ++sector) {
+            for (int iphi = 0; iphi < 6; ++iphi) {
+                auto& slot = h.cd_vz_p_theta[(sector - 1) * 6 + iphi];
+                slot = std::make_unique<H3<>>(mh::regular(-13.0, 0.0, 200), mh::regular(0.2, 3.0, 7), mh::regular(35.0, 125.0, 45));
+                svc->register_hist(central + fmt::format("/vz_p_theta_s{}_ph{}", sector, iphi),
+                                   fmt::format("{} Central v_{{z}}, p, #theta (phi slice {}, phi bin {}, cuts before Vz);v_{{z}} [cm];p [GeV/c];#theta [deg]", label, sector, iphi),
+                                   *slot);
+            }
+        }
+    }
+
+    /// CD pion phi cell, same layout as the FD pion Vz correction: slice s = 1..6 is the 60 deg phi range centred
+    /// at 0, 60, 120, 180, -120, -60 deg; bin i = 0..5 is the 10 deg bin within it (local phi from -30 to 30 deg).
+    static auto cd_phi_cell(double phi_deg) -> std::pair<int, int> {
+        const int k = static_cast<int>(std::floor((phi_deg + 30.0) / 60.0));
+        const int s = ((k % 6) + 6) % 6 + 1;
+        constexpr std::array<double, 6> centre = {0.0, 60.0, 120.0, 180.0, -120.0, -60.0};
+        const double local = std::fmod(phi_deg - centre[s - 1] + 540.0, 360.0) - 180.0;
+        const int i = std::clamp(static_cast<int>(std::floor((local + 30.0) / 10.0)), 0, 5);
+        return {s, i};
     }
 
     auto build_pion_candidates(const std::vector<Particle>& pions, double start_time, bool is_piplus, double electron_vz) -> std::vector<PionCandidate> {
@@ -738,6 +777,9 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
                     const double vzc = m_vz_corrector->corrected_vz_pion(cand.vz, cand.p, cand.theta, cand.phi, cand.sector, is_piplus);
                     fwd.vz_corr_precut.fill(vzc);
                     fwd.vz_corr_vs_sector.fill(static_cast<double>(cand.sector), vzc);
+                    fwd.vz_corr_vs_theta.fill(cand.theta, vzc);
+                    fwd.vz_corr_vs_phi.fill(cand.phi, vzc);
+                    fwd.vz_corr_vs_p.fill(cand.p, vzc);
                 }
                 fwd.pcal_lv_precut.fill(cand.pcal_lv);
                 fwd.pcal_lw_precut.fill(cand.pcal_lw);
@@ -775,6 +817,25 @@ class PionSelectionAlg : public ConfigurableAlgorithm<PionSelectionConfig> {
                 central.p_vs_theta.fill(cand.theta, cand.p);
                 central.vz_vs_theta.fill(cand.theta, cand.vz);
                 central.vz_vs_p.fill(cand.p, cand.vz);
+                // CD Vz correction input: only pions passing every cut before the Vz cut in the cutflow
+                // (chi2PID, momentum, Delta-t, CVT fiducial; each only if enabled), so the fit sees the pions the Vz cut acts on
+                const bool pass_before_vz = (!m_config.enable_chi2pid_cut || cand.passes_chi2pid)
+                                         && (!m_config.enable_momentum_cut || cand.passes_momentum)
+                                         && (!m_config.enable_delta_t_cut || cand.passes_delta_t)
+                                         && (!m_config.enable_cvt_fiducial || cand.passes_cvt_fiducial);
+                if (pass_before_vz) {
+                    const auto [s_cell, i_cell] = cd_phi_cell(cand.phi);
+                    sec.cd_vz_p_theta[(s_cell - 1) * 6 + i_cell]->fill(cand.vz, cand.p, cand.theta);
+                }
+                if (m_vz_corrector) {
+                    // FD sector whose phi centre (0, 60, 120, 180, -120, -60 deg for sectors 1..6) is nearest the CD pion phi
+                    const int fd_sector = cd_phi_cell(cand.phi).first;
+                    const double vzc = m_vz_corrector->corrected_vz_pion(cand.vz, cand.p, cand.theta, cand.phi, fd_sector, is_piplus);
+                    central.vz_corr.fill(vzc);
+                    central.vz_corr_vs_theta.fill(cand.theta, vzc);
+                    central.vz_corr_vs_phi.fill(cand.phi, vzc);
+                    central.vz_corr_vs_p.fill(cand.p, vzc);
+                }
                 if (!std::isnan(cand.delta_vz)) {
                     central.delta_vz.fill(cand.delta_vz);
                     (cand.vz < -5.5 ? central.delta_vz_up : central.delta_vz_down).fill(cand.delta_vz);
