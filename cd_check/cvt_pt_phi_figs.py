@@ -30,9 +30,9 @@ OUT.mkdir(parents=True, exist_ok=True)
 TARGETS = ["LD2", "CxC", "CuSn"]
 POLS = ["OB", "IB"]
 SPECIES = {"PiMinus": r"$\pi^-$", "PiPlus": r"$\pi^+$"}
-# layer-12 phi windows rejected by the cut, per charge (PionSelectionAlg::pass_cvt_fiducial_cut, v5.3)
-PHI_WINDOWS = {"PiMinus": [(11.3, 28.4), (133.9, 151.8), (258.1, 270.6)],
-               "PiPlus": [(26.7, 39.0), (121.7, 131.5), (150.0, 165.5), (266.8, 283.4)]}
+# layer-12 phi windows rejected by the cut, per charge (PionSelectionAlg::pass_cvt_fiducial_cut, v5.17: 3 OB runs per target)
+PHI_WINDOWS = {"PiMinus": [(11.2, 28.4), (135.0, 151.8), (258.5, 271.7)],
+               "PiPlus": [(26.7, 38.9), (121.8, 131.7), (150.0, 165.3), (266.8, 286.6)]}
 
 
 def find(f, suffix):

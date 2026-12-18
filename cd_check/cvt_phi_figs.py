@@ -1,6 +1,6 @@
 """
 cvt_phi_figs.py : phi at CVT layer 12 for central-detector (CD) charged pions, before and after the
-CVT fiducial cut (edge > 0 in layers 1, 3, 5, 7, 12 as Iguana; RG-D layer-12 phi windows per charge, v5.3).
+CVT fiducial cut (edge > 0 in layers 1, 3, 5, 7, 12 as Iguana; RG-D layer-12 phi windows per charge, v5.17).
 
 Usage (from the clas-framework folder, after run_ib_pion.sh CENTRAL=1 SIDIS=1):
     python3 cd_check/cvt_phi_figs.py [DIR, default /volatile/clas12/mtenorio/clas-framework/cd_check]
@@ -34,9 +34,9 @@ TARGETS = ["LD2", "CxC", "CuSn"]
 POLS = ["OB", "IB"]
 SPECIES = {"PiMinus": r"$\pi^-$", "PiPlus": r"$\pi^+$"}
 COLOR = {"LD2": "black", "CxC": "#1f77b4", "CuSn": "#b8860b"}
-# layer-12 phi windows rejected by the cut, per charge (PionSelectionAlg::pass_cvt_fiducial_cut, v5.3)
-PHI_WINDOWS = {"PiMinus": [(11.3, 28.4), (133.9, 151.8), (258.1, 270.6)],
-               "PiPlus": [(26.7, 39.0), (121.7, 131.5), (150.0, 165.5), (266.8, 283.4)]}
+# layer-12 phi windows rejected by the cut, per charge (PionSelectionAlg::pass_cvt_fiducial_cut, v5.17: 3 OB runs per target)
+PHI_WINDOWS = {"PiMinus": [(11.2, 28.4), (135.0, 151.8), (258.5, 271.7)],
+               "PiPlus": [(26.7, 38.9), (121.8, 131.7), (150.0, 165.3), (266.8, 286.6)]}
 
 
 def find(f, suffix):
